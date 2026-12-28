@@ -1,0 +1,80 @@
+name: IVR line update
+
+# מעדכן את קו הטלפון בשרת studio-server דרך Run Command של אורקל (בלי קונסולה ובלי SSH).
+# מפעילים ידנית: Actions -> IVR line update -> Run workflow
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "branch of ivr-ai-phone to install"
+        default: "mail-chat"
+      server:
+        description: "server display name in Oracle"
+        default: "studio-server"
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install OCI CLI
+        run: pip install --quiet oci-cli
+
+      - name: Configure OCI
+        env:
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_FINGERPRINT: ${{ secrets.OCI_FINGERPRINT }}
+          OCI_PRIVATE_KEY: ${{ secrets.OCI_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.oci
+          printf '%s\n' "$OCI_PRIVATE_KEY" > ~/.oci/key.pem
+          cat > ~/.oci/config <<EOF
+          [DEFAULT]
+          user=$OCI_USER
+          fingerprint=$OCI_FINGERPRINT
+          tenancy=ocid1.tenancy.oc1..aaaaaaaa4kvrhyup67paovpq2tulihj6miktcnlzxgtuy2faqkht7olgursq
+          region=il-jerusalem-1
+          key_file=$HOME/.oci/key.pem
+          EOF
+          chmod 600 ~/.oci/config ~/.oci/key.pem
+
+      - name: Run the update on the server
+        env:
+          REF: ${{ inputs.ref }}
+          SERVER: ${{ inputs.server }}
+          T: ocid1.tenancy.oc1..aaaaaaaa4kvrhyup67paovpq2tulihj6miktcnlzxgtuy2faqkht7olgursq
+          OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
+        run: |
+          set -e
+          echo "servers:"
+          oci compute instance list -c "$T" --all --query 'data[].{n:"display-name",s:"lifecycle-state"}' --output table
+          INST=$(oci compute instance list -c "$T" --all --query "data[?\"display-name\"=='$SERVER' && \"lifecycle-state\"=='RUNNING'].id | [0]" --raw-output)
+          [ -n "$INST" ] && [ "$INST" != "null" ] || { echo "server $SERVER not found or not running"; exit 1; }
+          # העדכון רץ בתור המשתמש שהקו מותקן אצלו (ubuntu או opc), בדיוק כמו upgrade.sh
+          cat > cmd.sh <<EOF
+          for U in ubuntu opc; do
+            if [ -d /home/\$U/ivr-ai ]; then
+              echo "USER=\$U"
+              sudo -u \$U -H bash -lc 'curl -fsSL https://raw.githubusercontent.com/3354yv-art/ivr-ai-phone/$REF/upgrade.sh -o /tmp/ivr-up.sh && bash /tmp/ivr-up.sh $REF' 2>&1 | tail -n 30
+              exit 0
+            fi
+          done
+          echo "NO ivr-ai folder found"; ls /home
+          EOF
+          jq -n --rawfile t cmd.sh '{source:{sourceType:"TEXT",text:$t},output:{outputType:"TEXT"}}' > content.json
+          CID=$(oci instance-agent command create -c "$T" --target "{\"instanceId\":\"$INST\"}" --content file://content.json --timeout-in-seconds 1500 --display-name ivr-update --query data.id --raw-output)
+          echo "command $CID"
+          for i in $(seq 1 120); do
+            sleep 15
+            ST=$(oci instance-agent command-execution get --command-id "$CID" --instance-id "$INST" --query 'data."lifecycle-state"' --raw-output 2>/dev/null || echo WAIT)
+            echo "state $ST"
+            case "$ST" in SUCCEEDED|FAILED|TIMED_OUT|CANCELED) break;; esac
+          done
+          oci instance-agent command-execution get --command-id "$CID" --instance-id "$INST" --query 'data.content.text' --raw-output || true
