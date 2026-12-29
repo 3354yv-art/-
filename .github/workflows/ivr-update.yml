@@ -79,6 +79,7 @@ jobs:
           if systemctl list-unit-files | grep -q '^ivr-ai'; then sudo systemctl restart ivr-ai && echo RESTART=systemd; else sudo pkill -f 'node [s]rc/server.js'; echo RESTART=pkill; fi
           sleep 10
           echo "SERVICE=\$(systemctl is-active ivr-ai 2>/dev/null)"
+          [ -f "\$D/scripts/edge-check.mjs" ] && sudo -u \$U -H bash -lc "cd \$D && timeout 30 node scripts/edge-check.mjs"
           echo "HEALTH=\$(curl -s -m 5 localhost:3000/health)"
           sudo journalctl -u ivr-ai -n 8 --no-pager 2>/dev/null | tail -n 8
           EOF
