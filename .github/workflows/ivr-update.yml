@@ -14,6 +14,9 @@ on:
       key2hash:
         description: "optional sha256 fingerprint of a second admin key for the settings pages"
         default: ""
+      once:
+        description: "optional one-time keys-page link: sha256:until-ms"
+        default: ""
 
 permissions:
   contents: read
@@ -53,6 +56,7 @@ jobs:
           REF: ${{ inputs.ref }}
           SERVER: ${{ inputs.server }}
           KEY2HASH: ${{ inputs.key2hash }}
+          ONCE: ${{ inputs.once }}
           T: ocid1.tenancy.oc1..aaaaaaaa4kvrhyup67paovpq2tulihj6miktcnlzxgtuy2faqkht7olgursq
           OCI_CLI_SUPPRESS_FILE_PERMISSIONS_WARNING: "True"
         run: |
@@ -74,6 +78,7 @@ jobs:
             curl -fsSL https://codeload.github.com/3354yv-art/ivr-ai-phone/tar.gz/$REF | sudo -u \$U tar xz --strip-components=1 -C "\$D" && echo CODE=tar || echo CODE=tar-fail
           fi
           if echo "$KEY2HASH" | grep -Eq '^[0-9a-f]{64}$'; then sudo sed -i '/^IVR_KEY2_HASH=/d' "\$D/.env"; echo "IVR_KEY2_HASH=$KEY2HASH" | sudo tee -a "\$D/.env" >/dev/null; echo KEY2=set; fi
+          if echo "$ONCE" | grep -Eq '^[0-9a-f]{64}:[0-9]{13}$'; then sudo sed -i '/^IVR_ONCE=/d' "\$D/.env"; echo "IVR_ONCE=$ONCE" | sudo tee -a "\$D/.env" >/dev/null; echo ONCE=set; fi
           NPM=\$(command -v npm || echo /home/\$U/node/bin/npm)
           sudo -u \$U -H bash -lc "cd \$D && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \$NPM i --omit=dev --no-audit --no-fund >/tmp/ivr-npm.log 2>&1" && echo NPM=ok || echo "NPM=fail"
           if systemctl list-unit-files | grep -q '^ivr-ai'; then sudo systemctl restart ivr-ai && echo RESTART=systemd; else sudo pkill -f 'node [s]rc/server.js'; echo RESTART=pkill; fi
